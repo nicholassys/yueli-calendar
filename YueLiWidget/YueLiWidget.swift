@@ -298,7 +298,7 @@ struct YueLiWidgetView: View {
             Text(label.text)
                 .font(.system(size: labelSize))
                 .foregroundStyle(!inMonth ? Color.gray.opacity(0.4) : label.color)
-                .lineLimit(1).minimumScaleFactor(0.6)
+                .lineLimit(2).minimumScaleFactor(0.75)
             Spacer(minLength: 0)
             Text("\(cal.component(.day, from: date))")
                 .font(.system(size: dateSize)).foregroundStyle(numColor)
