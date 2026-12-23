@@ -264,10 +264,13 @@ struct YueLiWidgetView: View {
         let first = shownMonth
         let weekday = cal.component(.weekday, from: first)
         let start = cal.date(byAdding: .day, value: -(weekday - 1), to: first) ?? first
-        let days = (0..<42).compactMap { cal.date(byAdding: .day, value: $0, to: start) }
-        let rowH = max(height, 0) / 6
+        let leadingBlanks = weekday - 1
+        let daysInMonth = cal.range(of: .day, in: .month, for: first)?.count ?? 30
+        let rows = min(6, max(5, (leadingBlanks + daysInMonth + 6) / 7))
+        let days = (0..<(rows * 7)).compactMap { cal.date(byAdding: .day, value: $0, to: start) }
+        let rowH = max(height, 0) / CGFloat(rows)
         return VStack(spacing: 0) {
-            ForEach(0..<6, id: \.self) { row in
+            ForEach(0..<rows, id: \.self) { row in
                 HStack(spacing: 0) {
                     ForEach(0..<7, id: \.self) { col in
                         cell(days[row * 7 + col]).frame(height: rowH)
