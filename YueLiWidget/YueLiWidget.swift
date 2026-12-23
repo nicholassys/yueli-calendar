@@ -28,7 +28,7 @@ struct YueLiWidgetView: View {
             VStack(spacing: 0) {
                 header
                 weekdayStrip
-                grid(height: geo.size.height - 58)
+                grid(height: geo.size.height - 48)
             }
         }
         .containerBackground(Color.white, for: .widget)
@@ -36,7 +36,7 @@ struct YueLiWidgetView: View {
     private var header: some View {
         let c = cal.dateComponents([.year, .month], from: shownMonth)
         return HStack {
-            Text("\(c.year ?? 0)年\(c.month ?? 0)月")
+            Text(verbatim: String(c.year ?? 0) + "年" + String(c.month ?? 0) + "月")
                 .font(.system(size: 17, weight: .medium)).foregroundStyle(.red)
             Spacer()
             Image(systemName: "chevron.left")
@@ -45,7 +45,7 @@ struct YueLiWidgetView: View {
             Image(systemName: "plus")
         }
         .font(.system(size: 13)).foregroundStyle(.gray)
-        .padding(.horizontal, 10).frame(height: 34)
+        .padding(.horizontal, 10).frame(height: 30)
     }
     private var weekdayStrip: some View {
         HStack(spacing: 0) {
@@ -56,7 +56,7 @@ struct YueLiWidgetView: View {
                     .frame(maxWidth: .infinity)
             }
         }
-        .frame(height: 20)
+        .frame(height: 18)
         .background(Color(white: 0.93))
     }
     private func grid(height: CGFloat) -> some View {
@@ -72,8 +72,11 @@ struct YueLiWidgetView: View {
                         cell(days[row * 7 + col]).frame(height: rowH)
                     }
                 }
+                .frame(height: rowH)
             }
         }
+        .frame(height: max(height, 0))
+        .clipped()
     }
     private func cell(_ date: Date) -> some View {
         let inMonth = cal.isDate(date, equalTo: shownMonth, toGranularity: .month)
@@ -88,15 +91,16 @@ struct YueLiWidgetView: View {
         let label = TaiwanCalendar.cellLabel(date)
         return VStack(alignment: .leading, spacing: 1) {
             Text(label.text)
-                .font(.system(size: 8))
+                .font(.system(size: 7.5))
                 .foregroundStyle(!inMonth ? Color.gray.opacity(0.4) : label.color)
-                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                .lineLimit(1).minimumScaleFactor(0.6)
             Spacer(minLength: 0)
             Text("\(cal.component(.day, from: date))")
-                .font(.system(size: 13)).foregroundStyle(numColor)
+                .font(.system(size: 12)).foregroundStyle(numColor)
         }
         .padding(2)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .clipped()
         .background(bg)
         .overlay(Rectangle().stroke(Color(white: 0.92), lineWidth: 0.5))
     }
@@ -173,7 +177,14 @@ enum TaiwanCalendar {
     static let lunarMonthNames = ["正月","二月","三月","四月","五月","六月",
         "七月","八月","九月","十月","十一月","臘月"]
     static func cellLabel(_ d: Date) -> (text: String, color: Color) {
-        if let h = holidayName(d) { return (h, .red) }
+        if let h = holidayName(d) {
+            let short = h
+                .replacingOccurrences(of: "中華民國開國紀念日", with: "開國紀念日")
+                .replacingOccurrences(of: "中華民國國慶日", with: "國慶日")
+                .replacingOccurrences(of: "農曆春節假日", with: "春節假日")
+                .replacingOccurrences(of: "台灣光復節", with: "光復節")
+            return (short, .red)
+        }
         let c = Calendar.current.dateComponents([.month, .day, .weekday], from: d)
         if c.month == 12 && c.day == 24 { return ("平安夜", .green) }
         if c.month == 2 && c.day == 4 { return ("農民節", .green) }

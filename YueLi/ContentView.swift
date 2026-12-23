@@ -2,8 +2,8 @@ import SwiftUI
 
 // MARK: - App version
 // 月曆獨立 App（仿安卓桌面月曆 widget）：滿版月曆、農曆、節氣、台灣假日紅綠配色。
-// 版號沿革：v1.0 月曆獨立版（自記帳 App v1.8 月曆頁拆出）→ v1.1 小工具版（WidgetKit 桌面月曆）
-let appVersion = "v1.1 小工具版 2026-12-23"
+// 版號沿革：v1.0 月曆獨立版（自記帳 App v1.8 月曆頁拆出）→ v1.1 小工具版（WidgetKit 桌面月曆）→ v1.2 修年份逗號/小工具底部裁切/假日名縮短
+let appVersion = "v1.2 修正版 2026-12-23"
 
 extension Date {
     var monthStart: Date { Calendar.current.date(from: Calendar.current.dateComponents([.year, .month], from: self)) ?? self }
@@ -23,7 +23,7 @@ struct MonthCalendarView: View {
     private var shownMonth: Date { Date().monthStart.addingMonths(monthOffset) }
     private var title: String {
         let c = cal.dateComponents([.year, .month], from: shownMonth)
-        let base = "\(c.year ?? 0)年\(c.month ?? 0)月"
+        let base = String(c.year ?? 0) + "年" + String(c.month ?? 0) + "月"
         if monthOffset == 0 { return base }
         return base + " (\(monthOffset > 0 ? "+" : "")\(monthOffset)月)"
     }
@@ -47,7 +47,7 @@ struct MonthCalendarView: View {
     }
     private var header: some View {
         HStack {
-            Text(title).font(.system(size: 22, weight: .medium)).foregroundStyle(.red)
+            Text(verbatim: title).font(.system(size: 22, weight: .medium)).foregroundStyle(.red)
             Spacer()
             Button { monthOffset -= 1 } label: { Image(systemName: "chevron.left") }
             Button { monthOffset += 1 } label: { Image(systemName: "chevron.right") }
@@ -100,7 +100,7 @@ struct MonthCalendarView: View {
             Text(label.text)
                 .font(.system(size: 12))
                 .foregroundStyle(!inMonth ? Color.gray.opacity(0.4) : label.color)
-                .lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                .lineLimit(2).minimumScaleFactor(0.7)
             Spacer(minLength: 0)
             Text("\(cal.component(.day, from: date))")
                 .font(.system(size: 17)).foregroundStyle(numColor)
