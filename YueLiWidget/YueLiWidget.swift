@@ -210,8 +210,8 @@ struct YueLiWidgetView: View {
     private var headerH: CGFloat { isXL ? 44 : 30 }
     private var stripH: CGFloat { isXL ? 24 : 18 }
     private var stripSize: CGFloat { isXL ? 15 : 11 }
-    private var labelSize: CGFloat { isXL ? 11 : 7.5 }
-    private var dateSize: CGFloat { isXL ? 20 : 12 }
+    private var labelSize: CGFloat { isXL ? 14 : 9 }
+    private var dateSize: CGFloat { isXL ? 16 : 11 }
     private var iconSize: CGFloat { isXL ? 20 : 13 }
     private var shownMonth: Date {
         let base = cal.date(from: cal.dateComponents([.year, .month], from: entry.date)) ?? entry.date
