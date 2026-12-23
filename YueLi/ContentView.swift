@@ -1,9 +1,57 @@
 import SwiftUI
+import WidgetKit
 
 // MARK: - App version
 // 月曆獨立 App（仿安卓桌面月曆 widget）：滿版月曆、農曆、節氣、台灣假日紅綠配色。
-// 版號沿革：v1.0 月曆獨立版（自記帳 App v1.8 月曆頁拆出）→ v1.1 小工具版（WidgetKit 桌面月曆）→ v1.2 修年份逗號/小工具底部裁切/假日名縮短 → v1.3 小工具加 systemExtraLargePortrait 直式特大尺寸（iOS 27）→ v1.6 特大尺寸版（桌面顯示名稱改為「月曆」）→ v1.7 互動版（widget 翻月按鈕 AppIntents、特大尺寸字體放大、假日改抓 ruyut/TaiwanCalendar 線上資料）
-let appVersion = "v1.7 互動版 2026-12-23"
+// 版號沿革：v1.0 月曆獨立版（自記帳 App v1.8 月曆頁拆出）→ v1.1 小工具版（WidgetKit 桌面月曆）→ v1.2 修年份逗號/小工具底部裁切/假日名縮短 → v1.3 小工具加 systemExtraLargePortrait 直式特大尺寸（iOS 27）→ v1.6 特大尺寸版（桌面顯示名稱改為「月曆」）→ v1.7 互動版（widget 翻月按鈕 AppIntents、特大尺寸字體放大、假日改抓 ruyut/TaiwanCalendar 線上資料）→ v1.8 來源選擇版（假日來源可切換 ruyut / imsyuan，選擇存 App Group 供 widget 共用、快取依來源分開）
+let appVersion = "v1.8 來源選擇版 2026-12-23"
+
+// MARK: - 假日資料來源（主 App 與 widget 各複製一份，改版時兩邊同步）
+// 兩來源 JSON 格式相同：[{date:"20261225", week, isHoliday, description}]
+// （imsyuan 另有 lunar 欄位，Decodable 會自動忽略未宣告的欄位）
+enum HolidaySource: String, CaseIterable, Identifiable {
+    case ruyut
+    case imsyuan
+    var id: String { rawValue }
+    var displayName: String {
+        switch self {
+        case .ruyut: return "ruyut TaiwanCalendar"
+        case .imsyuan: return "imsyuan taiwan-holidays"
+        }
+    }
+    var shortName: String {
+        switch self {
+        case .ruyut: return "ruyut"
+        case .imsyuan: return "imsyuan"
+        }
+    }
+    var urlTemplate: String {
+        switch self {
+        case .ruyut: return "https://cdn.jsdelivr.net/gh/ruyut/TaiwanCalendar/data/{year}.json"
+        case .imsyuan: return "https://cdn.jsdelivr.net/gh/imsyuan/taiwan-holidays/data/{year}.json"
+        }
+    }
+    func url(year: Int) -> URL? {
+        URL(string: urlTemplate.replacingOccurrences(of: "{year}", with: String(year)))
+    }
+    // 快取依來源+年份分開，切換來源不會用到另一來源的舊資料
+    func cacheKey(year: Int) -> String { "holidayCache_\(id)_\(year)" }
+    func cacheDateKey(year: Int) -> String { "holidayCacheDate_\(id)_\(year)" }
+
+    // 選擇存 App Group defaults（主 App 寫、widget 讀）；App Group 未核發時退回 standard
+    static let selectionKey = "holidaySource"
+    static var sharedDefaults: UserDefaults {
+        UserDefaults(suiteName: "group.com.linlin.yueli") ?? .standard
+    }
+    static var current: HolidaySource {
+        get {
+            guard let raw = sharedDefaults.string(forKey: selectionKey),
+                  let source = HolidaySource(rawValue: raw) else { return .ruyut }
+            return source
+        }
+        set { sharedDefaults.set(newValue.rawValue, forKey: selectionKey) }
+    }
+}
 
 extension Date {
     var monthStart: Date { Calendar.current.date(from: Calendar.current.dateComponents([.year, .month], from: self)) ?? self }
@@ -21,6 +69,10 @@ struct MonthCalendarView: View {
     @State private var monthOffset = 0
     @State private var remoteHolidays: [String: String] = [:]
     @State private var makeupDays: Set<String> = []
+    @State private var holidaySource: HolidaySource = HolidaySource.current
+    @State private var lastFetchAt: Date? = nil
+    @State private var fetchStatus = "尚未抓取"
+    @State private var isFetching = false
     private var cal: Calendar { Calendar.current }
     private var shownMonth: Date { Date().monthStart.addingMonths(monthOffset) }
     private var title: String {
@@ -29,24 +81,84 @@ struct MonthCalendarView: View {
         if monthOffset == 0 { return base }
         return base + " (\(monthOffset > 0 ? "+" : "")\(monthOffset)月)"
     }
+    private let settingsHeight: CGFloat = 104
     var body: some View {
         GeometryReader { geo in
-            VStack(spacing: 0) {
-                header
-                weekdayStrip
-                grid(height: geo.size.height - 92)
+            // 外層 padding 6*2 + 間距 6 + 設定區高度，剩下給月曆卡片
+            let calendarHeight = max(geo.size.height - settingsHeight - 18, 0)
+            VStack(spacing: 6) {
+                VStack(spacing: 0) {
+                    header
+                    weekdayStrip
+                    grid(height: calendarHeight - 92)
+                }
+                .frame(height: calendarHeight)
+                .background(Color.white)
+                .clipShape(RoundedRectangle(cornerRadius: 18))
+                .shadow(color: .black.opacity(0.15), radius: 6, y: 2)
+                .gesture(DragGesture(minimumDistance: 40).onEnded { v in
+                    if v.translation.width < -40 { monthOffset += 1 }
+                    else if v.translation.width > 40 { monthOffset -= 1 }
+                })
+                settingsArea
+                    .frame(height: settingsHeight)
             }
-            .background(Color.white)
-            .clipShape(RoundedRectangle(cornerRadius: 18))
-            .shadow(color: .black.opacity(0.15), radius: 6, y: 2)
             .padding(6)
         }
         .background(Color(white: 0.92))
         .task { await loadRemoteHolidays() }
-        .gesture(DragGesture(minimumDistance: 40).onEnded { v in
-            if v.translation.width < -40 { monthOffset += 1 }
-            else if v.translation.width > 40 { monthOffset -= 1 }
-        })
+    }
+    // MARK: - 假日來源設定區（月曆下方）
+    private var sourceBinding: Binding<HolidaySource> {
+        Binding(
+            get: { holidaySource },
+            set: { newSource in
+                guard newSource != holidaySource, !isFetching else { return }
+                holidaySource = newSource
+                HolidaySource.current = newSource
+                Task {
+                    await loadRemoteHolidays(forceRefresh: true)
+                    WidgetCenter.shared.reloadAllTimelines()
+                }
+            }
+        )
+    }
+    private var lastFetchText: String {
+        guard let lastFetchAt else { return "—" }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_TW")
+        f.dateFormat = "yyyy-MM-dd HH:mm"
+        return f.string(from: lastFetchAt)
+    }
+    private var settingsArea: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("目前來源：\(holidaySource.displayName)")
+                    .font(.system(size: 14, weight: .semibold))
+                Spacer()
+                Text(appVersion)
+                    .font(.system(size: 11)).foregroundStyle(.gray)
+            }
+            Picker("假日來源", selection: sourceBinding) {
+                ForEach(HolidaySource.allCases) { source in
+                    Text(source.shortName).tag(source)
+                }
+            }
+            .pickerStyle(.segmented)
+            .disabled(isFetching)
+            HStack(spacing: 6) {
+                Text("上次抓取：\(lastFetchText)")
+                Spacer()
+                if isFetching { ProgressView().controlSize(.small) }
+                Text("狀態：\(isFetching ? "抓取中…" : fetchStatus)")
+            }
+            .font(.system(size: 12)).foregroundStyle(.gray)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 18))
+        .shadow(color: .black.opacity(0.15), radius: 6, y: 2)
     }
     private var header: some View {
         HStack {
@@ -71,37 +183,78 @@ struct MonthCalendarView: View {
         .background(Color(white: 0.93))
     }
 
-    // 線上假日（ruyut/TaiwanCalendar via jsDelivr）；無內建表，失敗用上次成功快取，再不行就不標假日；快取與 widget 共用 App Group
-    private func loadRemoteHolidays() async {
-        struct RemoteDay: Decodable { let date: String; let isHoliday: Bool; let description: String }
-        let defaults = UserDefaults(suiteName: "group.com.linlin.yueli") ?? .standard
+    // 線上假日（所選來源 via jsDelivr）；無內建表，失敗用該來源上次成功快取，再不行就不標假日；快取與 widget 共用 App Group
+    private enum FetchOutcome { case network, cache, failed }
+    private struct YearFetch {
+        let days: [RemoteDay]?
+        let outcome: FetchOutcome
+        let at: Date
+    }
+    private struct RemoteDay: Decodable { let date: String; let isHoliday: Bool; let description: String }
+
+    private func fetchYear(_ year: Int, source: HolidaySource, forceRefresh: Bool) async -> YearFetch {
+        let defaults = HolidaySource.sharedDefaults
+        let cacheKey = source.cacheKey(year: year)
+        let dateKey = source.cacheDateKey(year: year)
+        let cached = defaults.data(forKey: cacheKey)
+        let cachedAt = defaults.object(forKey: dateKey) as? Date
+        func decode(_ data: Data?) -> [RemoteDay]? {
+            guard let data else { return nil }
+            return try? JSONDecoder().decode([RemoteDay].self, from: data)
+        }
+        // 快取 7 天內直接用（切換來源時 forceRefresh 跳過，強制重抓）
+        if !forceRefresh, let cachedAt, Date().timeIntervalSince(cachedAt) < 7 * 24 * 3600,
+           let days = decode(cached) {
+            return YearFetch(days: days, outcome: .cache, at: cachedAt)
+        }
+        if let url = source.url(year: year) {
+            var req = URLRequest(url: url); req.timeoutInterval = 5
+            if let (data, resp) = try? await URLSession.shared.data(for: req),
+               (resp as? HTTPURLResponse)?.statusCode == 200,
+               let days = decode(data) {
+                let now = Date()
+                defaults.set(data, forKey: cacheKey)
+                defaults.set(now, forKey: dateKey)
+                return YearFetch(days: days, outcome: .network, at: now)
+            }
+        }
+        // 抓取失敗用舊快取；ruyut 另相容 v1.7 以前未分來源的舊快取 key
+        if let days = decode(cached) {
+            return YearFetch(days: days, outcome: .cache, at: cachedAt ?? Date())
+        }
+        if source == .ruyut, let days = decode(defaults.data(forKey: "holidayCache_\(year)")) {
+            let legacyAt = defaults.object(forKey: "holidayCacheDate_\(year)") as? Date
+            return YearFetch(days: days, outcome: .cache, at: legacyAt ?? Date())
+        }
+        return YearFetch(days: nil, outcome: .failed, at: Date())
+    }
+
+    private func loadRemoteHolidays(forceRefresh: Bool = false) async {
+        guard !isFetching else { return }
+        isFetching = true
+        defer { isFetching = false }
+        let source = holidaySource
         let thisYear = cal.component(.year, from: Date())
+        let years = [thisYear - 1, thisYear, thisYear + 1]
+        // 三個年份平行抓，離線時不用逐年等逾時
+        let results = await withTaskGroup(of: YearFetch.self) { group in
+            for year in years {
+                group.addTask { await fetchYear(year, source: source, forceRefresh: forceRefresh) }
+            }
+            var collected: [YearFetch] = []
+            for await result in group { collected.append(result) }
+            return collected
+        }
+        // 抓取期間來源若已被改掉（理論上 Picker 已停用），丟棄舊結果避免蓋掉新來源
+        guard source == holidaySource else { return }
         var holidays: [String: String] = [:]
         var makeup: Set<String> = []
-        for year in [thisYear - 1, thisYear, thisYear + 1] {
-            let cacheKey = "holidayCache_\(year)"
-            let dateKey = "holidayCacheDate_\(year)"
-            var data: Data? = nil
-            if let cached = defaults.data(forKey: cacheKey),
-               let at = defaults.object(forKey: dateKey) as? Date,
-               Date().timeIntervalSince(at) < 7 * 24 * 3600 {
-                data = cached
-            } else if let url = URL(string: "https://cdn.jsdelivr.net/gh/ruyut/TaiwanCalendar/data/\(year).json") {
-                var req = URLRequest(url: url); req.timeoutInterval = 5
-                if let (d, resp) = try? await URLSession.shared.data(for: req),
-                   (resp as? HTTPURLResponse)?.statusCode == 200 {
-                    data = d
-                    defaults.set(d, forKey: cacheKey)
-                    defaults.set(Date(), forKey: dateKey)
-                } else {
-                    data = defaults.data(forKey: cacheKey)
-                }
-            }
-            guard let data, let days = try? JSONDecoder().decode([RemoteDay].self, from: data) else { continue }
-            for d in days where d.date.count == 8 {
+        for result in results {
+            for d in result.days ?? [] where d.date.count == 8 {
+                let y = String(d.date.prefix(4))
                 let m = Int(d.date.dropFirst(4).prefix(2)) ?? 0
                 let day = Int(d.date.suffix(2)) ?? 0
-                let key = "\(year)-\(m)-\(day)"
+                let key = "\(y)-\(m)-\(day)"
                 if d.description.contains("補行上班") || d.description.contains("補班") {
                     makeup.insert(key)
                 } else if d.isHoliday && !d.description.isEmpty {
@@ -111,6 +264,25 @@ struct MonthCalendarView: View {
         }
         remoteHolidays = holidays
         makeupDays = makeup
+        let networkCount = results.filter { $0.outcome == .network }.count
+        let cacheCount = results.filter { $0.outcome == .cache }.count
+        let failedCount = results.filter { $0.outcome == .failed }.count
+        if networkCount > 0 && failedCount == 0 && cacheCount == 0 {
+            fetchStatus = "成功"
+        } else if networkCount > 0 && failedCount == 0 {
+            fetchStatus = "成功（部分快取）"
+        } else if networkCount > 0 {
+            fetchStatus = "成功（部分失敗）"
+        } else if cacheCount > 0 && failedCount == 0 {
+            fetchStatus = "快取"
+        } else if cacheCount > 0 {
+            fetchStatus = "快取（部分失敗）"
+        } else {
+            fetchStatus = "失敗"
+        }
+        // 顯示資料時間：有抓到/用到資料時取最新一筆的時間，全失敗則顯示嘗試時間
+        let dataTimes = results.filter { $0.outcome != .failed }.map { $0.at }
+        lastFetchAt = dataTimes.max() ?? results.map { $0.at }.max()
     }
     private func grid(height: CGFloat) -> some View {
         let first = shownMonth
@@ -162,7 +334,7 @@ enum TaiwanCalendar {
         let c = Calendar.current.dateComponents([.year, .month, .day], from: d)
         return "\(c.year ?? 0)-\(c.month ?? 0)-\(c.day ?? 0)"
     }
-    // 假日資料一律來自網路（ruyut/TaiwanCalendar），無內建假日表；抓不到就不標假日
+    // 假日資料一律來自網路（所選 HolidaySource），無內建假日表；抓不到就不標假日
     // 24 節氣（標準近似日期）
     static let solarTerms: [String: String] = [
         "2026-1-5": "小寒", "2026-1-20": "大寒", "2026-2-4": "立春", "2026-2-18": "雨水",

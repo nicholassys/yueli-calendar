@@ -12,6 +12,53 @@ enum YueLiShared {
     }
 }
 
+// MARK: - 假日資料來源（主 App 與 widget 各複製一份，改版時兩邊同步）
+// 兩來源 JSON 格式相同：[{date:"20261225", week, isHoliday, description}]
+// （imsyuan 另有 lunar 欄位，Decodable 會自動忽略未宣告的欄位）
+enum HolidaySource: String, CaseIterable, Identifiable {
+    case ruyut
+    case imsyuan
+    var id: String { rawValue }
+    var displayName: String {
+        switch self {
+        case .ruyut: return "ruyut TaiwanCalendar"
+        case .imsyuan: return "imsyuan taiwan-holidays"
+        }
+    }
+    var shortName: String {
+        switch self {
+        case .ruyut: return "ruyut"
+        case .imsyuan: return "imsyuan"
+        }
+    }
+    var urlTemplate: String {
+        switch self {
+        case .ruyut: return "https://cdn.jsdelivr.net/gh/ruyut/TaiwanCalendar/data/{year}.json"
+        case .imsyuan: return "https://cdn.jsdelivr.net/gh/imsyuan/taiwan-holidays/data/{year}.json"
+        }
+    }
+    func url(year: Int) -> URL? {
+        URL(string: urlTemplate.replacingOccurrences(of: "{year}", with: String(year)))
+    }
+    // 快取依來源+年份分開，切換來源不會用到另一來源的舊資料
+    func cacheKey(year: Int) -> String { "holidayCache_\(id)_\(year)" }
+    func cacheDateKey(year: Int) -> String { "holidayCacheDate_\(id)_\(year)" }
+
+    // 選擇存 App Group defaults（主 App 寫、widget 讀）；App Group 未核發時退回 standard
+    static let selectionKey = "holidaySource"
+    static var sharedDefaults: UserDefaults {
+        UserDefaults(suiteName: "group.com.linlin.yueli") ?? .standard
+    }
+    static var current: HolidaySource {
+        get {
+            guard let raw = sharedDefaults.string(forKey: selectionKey),
+                  let source = HolidaySource(rawValue: raw) else { return .ruyut }
+            return source
+        }
+        set { sharedDefaults.set(newValue.rawValue, forKey: selectionKey) }
+    }
+}
+
 // MARK: - 互動按鈕 Intents（iOS 17+，在 widget 內直接執行，不開 App）
 struct PrevMonthIntent: AppIntent {
     static var title: LocalizedStringResource = "上個月"
@@ -30,7 +77,7 @@ struct NextMonthIntent: AppIntent {
     }
 }
 
-// MARK: - 線上假日資料（ruyut/TaiwanCalendar，jsDelivr CDN；無內建表，失敗用上次成功快取，再不行就不標假日）
+// MARK: - 線上假日資料（所選 HolidaySource，jsDelivr CDN；無內建表，失敗用該來源上次成功快取，再不行就不標假日）
 struct RemoteDay: Decodable {
     let date: String
     let isHoliday: Bool
@@ -38,11 +85,11 @@ struct RemoteDay: Decodable {
 }
 enum HolidayFetcher {
     // 回傳 (假日表, 補班日集合)，全部來自網路資料或其快取
-    static func mergedHolidays(years: [Int]) async -> (holidays: [String: String], makeup: Set<String>) {
+    static func mergedHolidays(years: [Int], source: HolidaySource) async -> (holidays: [String: String], makeup: Set<String>) {
         var holidays: [String: String] = [:]
         var makeup: Set<String> = []
         for year in years {
-            guard let days = await fetchYear(year) else { continue }
+            guard let days = await fetchYear(year, source: source) else { continue }
             for d in days where d.date.count == 8 {
                 let y = String(d.date.prefix(4))
                 let m = Int(d.date.dropFirst(4).prefix(2)) ?? 0
@@ -57,9 +104,9 @@ enum HolidayFetcher {
         }
         return (holidays, makeup)
     }
-    private static func fetchYear(_ year: Int) async -> [RemoteDay]? {
-        let cacheKey = "holidayCache_\(year)"
-        let dateKey = "holidayCacheDate_\(year)"
+    private static func fetchYear(_ year: Int, source: HolidaySource) async -> [RemoteDay]? {
+        let cacheKey = source.cacheKey(year: year)
+        let dateKey = source.cacheDateKey(year: year)
         let defaults = YueLiShared.defaults
         let cached = defaults.data(forKey: cacheKey)
         let cachedAt = defaults.object(forKey: dateKey) as? Date
@@ -68,7 +115,7 @@ enum HolidayFetcher {
            let days = try? JSONDecoder().decode([RemoteDay].self, from: cached) {
             return days
         }
-        guard let url = URL(string: "https://cdn.jsdelivr.net/gh/ruyut/TaiwanCalendar/data/\(year).json") else { return nil }
+        guard let url = source.url(year: year) else { return nil }
         var req = URLRequest(url: url)
         req.timeoutInterval = 5
         if let (data, response) = try? await URLSession.shared.data(for: req),
@@ -78,16 +125,22 @@ enum HolidayFetcher {
             defaults.set(Date(), forKey: dateKey)
             return days
         }
-        // 抓取失敗用舊快取
+        // 抓取失敗用舊快取；ruyut 另相容 v1.7 以前未分來源的舊快取 key
         if let cached, let days = try? JSONDecoder().decode([RemoteDay].self, from: cached) { return days }
+        if source == .ruyut,
+           let legacy = defaults.data(forKey: "holidayCache_\(year)"),
+           let days = try? JSONDecoder().decode([RemoteDay].self, from: legacy) { return days }
         return nil
     }
     // 同步版（placeholder/snapshot 用）：只讀快取，不上網
-    static func cachedHolidays(years: [Int]) -> (holidays: [String: String], makeup: Set<String>) {
+    static func cachedHolidays(years: [Int], source: HolidaySource) -> (holidays: [String: String], makeup: Set<String>) {
         var holidays: [String: String] = [:]
         var makeup: Set<String> = []
         for year in years {
-            guard let data = YueLiShared.defaults.data(forKey: "holidayCache_\(year)"),
+            // ruyut 相容 v1.7 以前未分來源的舊快取 key
+            let data = YueLiShared.defaults.data(forKey: source.cacheKey(year: year))
+                ?? (source == .ruyut ? YueLiShared.defaults.data(forKey: "holidayCache_\(year)") : nil)
+            guard let data,
                   let days = try? JSONDecoder().decode([RemoteDay].self, from: data) else { continue }
             for d in days where d.date.count == 8 {
                 let m = Int(d.date.dropFirst(4).prefix(2)) ?? 0
@@ -123,18 +176,19 @@ struct YueLiProvider: TimelineProvider {
         YueLiEntry(date: Date(), monthOffset: YueLiShared.monthOffset, holidays: holidays, makeup: makeup)
     }
     func placeholder(in context: Context) -> YueLiEntry {
-        let r = HolidayFetcher.cachedHolidays(years: yearsNeeded(offset: YueLiShared.monthOffset))
+        let r = HolidayFetcher.cachedHolidays(years: yearsNeeded(offset: YueLiShared.monthOffset), source: HolidaySource.current)
         return makeEntry(holidays: r.holidays, makeup: r.makeup)
     }
     func getSnapshot(in context: Context, completion: @escaping (YueLiEntry) -> Void) {
-        let r = HolidayFetcher.cachedHolidays(years: yearsNeeded(offset: YueLiShared.monthOffset))
+        let r = HolidayFetcher.cachedHolidays(years: yearsNeeded(offset: YueLiShared.monthOffset), source: HolidaySource.current)
         completion(makeEntry(holidays: r.holidays, makeup: r.makeup))
     }
     func getTimeline(in context: Context, completion: @escaping (Timeline<YueLiEntry>) -> Void) {
         let offset = YueLiShared.monthOffset
         let years = yearsNeeded(offset: offset)
+        let source = HolidaySource.current
         Task {
-            let r = await HolidayFetcher.mergedHolidays(years: years)
+            let r = await HolidayFetcher.mergedHolidays(years: years, source: source)
             let now = Date()
             let cal = Calendar.current
             let nextMidnight = cal.startOfDay(for: cal.date(byAdding: .day, value: 1, to: now) ?? now)
@@ -284,7 +338,7 @@ enum TaiwanCalendar {
         let c = Calendar.current.dateComponents([.year, .month, .day], from: d)
         return "\(c.year ?? 0)-\(c.month ?? 0)-\(c.day ?? 0)"
     }
-    // 假日資料一律來自網路（ruyut/TaiwanCalendar），無內建假日表；抓不到就不標假日
+    // 假日資料一律來自網路（所選 HolidaySource），無內建假日表；抓不到就不標假日
     // 24 節氣（標準近似日期）
     static let solarTerms: [String: String] = [
         "2026-1-5": "小寒", "2026-1-20": "大寒", "2026-2-4": "立春", "2026-2-18": "雨水",
