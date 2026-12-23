@@ -111,13 +111,7 @@ struct YueLiWidget: Widget {
     let kind = "YueLiWidget"
     // systemExtraLargePortrait 為 iOS 27 新增的直式特大尺寸（近滿版高），
     // 舊系統只提供 systemLarge / systemExtraLarge，靠 availability 條件加入。
-    private var families: [WidgetFamily] {
-        var list: [WidgetFamily] = [.systemLarge, .systemExtraLarge]
-        if #available(iOS 27.0, *) {
-            list.append(.systemExtraLargePortrait)
-        }
-        return list
-    }
+    private var families: [WidgetFamily] { [.systemLarge, .systemExtraLarge] }
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: kind, provider: YueLiProvider()) { entry in
             YueLiWidgetView(entry: entry)
