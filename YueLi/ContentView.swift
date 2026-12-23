@@ -2,8 +2,8 @@ import SwiftUI
 
 // MARK: - App version
 // 月曆獨立 App（仿安卓桌面月曆 widget）：滿版月曆、農曆、節氣、台灣假日紅綠配色。
-// 版號沿革：v1.0 月曆獨立版（自記帳 App v1.8 月曆頁拆出）→ v1.1 小工具版（WidgetKit 桌面月曆）→ v1.2 修年份逗號/小工具底部裁切/假日名縮短 → v1.3 小工具加 systemExtraLargePortrait 直式特大尺寸（iOS 27）→ v1.6 特大尺寸版（桌面顯示名稱改為「月曆」）
-let appVersion = "v1.6 特大尺寸版 2026-12-23"
+// 版號沿革：v1.0 月曆獨立版（自記帳 App v1.8 月曆頁拆出）→ v1.1 小工具版（WidgetKit 桌面月曆）→ v1.2 修年份逗號/小工具底部裁切/假日名縮短 → v1.3 小工具加 systemExtraLargePortrait 直式特大尺寸（iOS 27）→ v1.6 特大尺寸版（桌面顯示名稱改為「月曆」）→ v1.7 互動版（widget 翻月按鈕 AppIntents、特大尺寸字體放大、假日改抓 ruyut/TaiwanCalendar 線上資料）
+let appVersion = "v1.7 互動版 2026-12-23"
 
 extension Date {
     var monthStart: Date { Calendar.current.date(from: Calendar.current.dateComponents([.year, .month], from: self)) ?? self }
@@ -19,6 +19,8 @@ struct ContentView: View {
 // MARK: - 月曆（仿安卓桌面月曆 widget）
 struct MonthCalendarView: View {
     @State private var monthOffset = 0
+    @State private var remoteHolidays: [String: String] = [:]
+    @State private var makeupDays: Set<String> = []
     private var cal: Calendar { Calendar.current }
     private var shownMonth: Date { Date().monthStart.addingMonths(monthOffset) }
     private var title: String {
@@ -40,6 +42,7 @@ struct MonthCalendarView: View {
             .padding(6)
         }
         .background(Color(white: 0.92))
+        .task { await loadRemoteHolidays() }
         .gesture(DragGesture(minimumDistance: 40).onEnded { v in
             if v.translation.width < -40 { monthOffset += 1 }
             else if v.translation.width > 40 { monthOffset -= 1 }
@@ -51,8 +54,6 @@ struct MonthCalendarView: View {
             Spacer()
             Button { monthOffset -= 1 } label: { Image(systemName: "chevron.left") }
             Button { monthOffset += 1 } label: { Image(systemName: "chevron.right") }
-            Button { monthOffset = 0 } label: { Image(systemName: "circle") }
-            Button { monthOffset = 0 } label: { Image(systemName: "plus") }
         }
         .font(.system(size: 18)).foregroundStyle(.gray)
         .padding(.horizontal, 14).frame(height: 52)
@@ -68,6 +69,48 @@ struct MonthCalendarView: View {
         }
         .frame(height: 28)
         .background(Color(white: 0.93))
+    }
+
+    // 線上假日（ruyut/TaiwanCalendar via jsDelivr）；無內建表，失敗用上次成功快取，再不行就不標假日；快取與 widget 共用 App Group
+    private func loadRemoteHolidays() async {
+        struct RemoteDay: Decodable { let date: String; let isHoliday: Bool; let description: String }
+        let defaults = UserDefaults(suiteName: "group.com.linlin.yueli") ?? .standard
+        let thisYear = cal.component(.year, from: Date())
+        var holidays: [String: String] = [:]
+        var makeup: Set<String> = []
+        for year in [thisYear - 1, thisYear, thisYear + 1] {
+            let cacheKey = "holidayCache_\(year)"
+            let dateKey = "holidayCacheDate_\(year)"
+            var data: Data? = nil
+            if let cached = defaults.data(forKey: cacheKey),
+               let at = defaults.object(forKey: dateKey) as? Date,
+               Date().timeIntervalSince(at) < 7 * 24 * 3600 {
+                data = cached
+            } else if let url = URL(string: "https://cdn.jsdelivr.net/gh/ruyut/TaiwanCalendar/data/\(year).json") {
+                var req = URLRequest(url: url); req.timeoutInterval = 5
+                if let (d, resp) = try? await URLSession.shared.data(for: req),
+                   (resp as? HTTPURLResponse)?.statusCode == 200 {
+                    data = d
+                    defaults.set(d, forKey: cacheKey)
+                    defaults.set(Date(), forKey: dateKey)
+                } else {
+                    data = defaults.data(forKey: cacheKey)
+                }
+            }
+            guard let data, let days = try? JSONDecoder().decode([RemoteDay].self, from: data) else { continue }
+            for d in days where d.date.count == 8 {
+                let m = Int(d.date.dropFirst(4).prefix(2)) ?? 0
+                let day = Int(d.date.suffix(2)) ?? 0
+                let key = "\(year)-\(m)-\(day)"
+                if d.description.contains("補行上班") || d.description.contains("補班") {
+                    makeup.insert(key)
+                } else if d.isHoliday && !d.description.isEmpty {
+                    holidays[key] = d.description
+                }
+            }
+        }
+        remoteHolidays = holidays
+        makeupDays = makeup
     }
     private func grid(height: CGFloat) -> some View {
         let first = shownMonth
@@ -88,14 +131,16 @@ struct MonthCalendarView: View {
     private func cell(_ date: Date) -> some View {
         let inMonth = cal.isDate(date, equalTo: shownMonth, toGranularity: .month)
         let wd = cal.component(.weekday, from: date)
-        let holiday = TaiwanCalendar.holidayName(date)
+        let holiday = remoteHolidays[TaiwanCalendar.key(date)]
         let isToday = cal.isDateInToday(date)
+        let isMakeup = makeupDays.contains(TaiwanCalendar.key(date))
         let bg: Color = isToday ? Color(red: 0.45, green: 0.95, blue: 0.25)
+            : isMakeup ? Color(red: 1.0, green: 0.95, blue: 0.80)
             : (holiday != nil || wd == 1) ? Color(red: 1.0, green: 0.90, blue: 0.90)
             : wd == 7 ? Color(red: 0.90, green: 0.98, blue: 0.82) : .white
         let numColor: Color = !inMonth ? .gray.opacity(0.45)
             : (holiday != nil || wd == 1) ? .red : wd == 7 ? .green : .black
-        let label = TaiwanCalendar.cellLabel(date)
+        let label = TaiwanCalendar.cellLabel(date, holidays: remoteHolidays, makeup: makeupDays)
         return VStack(alignment: .leading, spacing: 2) {
             Text(label.text)
                 .font(.system(size: 12))
@@ -113,40 +158,11 @@ struct MonthCalendarView: View {
 }
 
 enum TaiwanCalendar {
-    private static func key(_ d: Date) -> String {
+    static func key(_ d: Date) -> String {
         let c = Calendar.current.dateComponents([.year, .month, .day], from: d)
         return "\(c.year ?? 0)-\(c.month ?? 0)-\(c.day ?? 0)"
     }
-    // 台灣國定假日（含補假；2027 補假為依慣例推估，官方公告為準）
-    static let holidays: [String: String] = [
-        // 2026
-        "2026-1-1": "中華民國開國紀念日",
-        "2026-2-14": "農曆春節假日", "2026-2-15": "農曆春節假日", "2026-2-16": "農曆除夕",
-        "2026-2-17": "農曆春節", "2026-2-18": "農曆春節假日", "2026-2-19": "農曆春節假日",
-        "2026-2-20": "農曆春節假日", "2026-2-21": "農曆春節假日", "2026-2-22": "農曆春節假日",
-        "2026-2-27": "和平紀念日補假", "2026-2-28": "和平紀念日",
-        "2026-4-3": "兒童節補假", "2026-4-4": "兒童節", "2026-4-5": "清明節", "2026-4-6": "清明節補假",
-        "2026-5-1": "勞動節",
-        "2026-6-19": "端午節",
-        "2026-9-25": "中秋節", "2026-9-28": "教師節",
-        "2026-10-9": "中華民國國慶日補假", "2026-10-10": "中華民國國慶日",
-        "2026-10-25": "台灣光復節", "2026-10-26": "台灣光復節補假",
-        "2026-12-25": "行憲紀念日",
-        // 2027（補假推估）
-        "2027-1-1": "中華民國開國紀念日",
-        "2027-2-5": "農曆除夕", "2027-2-6": "農曆春節", "2027-2-7": "農曆春節假日",
-        "2027-2-8": "農曆春節假日", "2027-2-9": "農曆春節假日", "2027-2-10": "農曆春節假日",
-        "2027-2-11": "農曆春節假日",
-        "2027-2-28": "和平紀念日", "2027-3-1": "和平紀念日補假",
-        "2027-4-2": "兒童節補假", "2027-4-4": "兒童節", "2027-4-5": "清明節",
-        "2027-4-30": "勞動節補假", "2027-5-1": "勞動節",
-        "2027-6-9": "端午節",
-        "2027-9-15": "中秋節", "2027-9-28": "教師節",
-        "2027-10-10": "中華民國國慶日", "2027-10-11": "中華民國國慶日補假",
-        "2027-10-25": "台灣光復節",
-        "2027-12-24": "行憲紀念日補假", "2027-12-25": "行憲紀念日",
-    ]
-    static func holidayName(_ d: Date) -> String? { holidays[key(d)] }
+    // 假日資料一律來自網路（ruyut/TaiwanCalendar），無內建假日表；抓不到就不標假日
     // 24 節氣（標準近似日期）
     static let solarTerms: [String: String] = [
         "2026-1-5": "小寒", "2026-1-20": "大寒", "2026-2-4": "立春", "2026-2-18": "雨水",
@@ -167,8 +183,9 @@ enum TaiwanCalendar {
         "廿一","廿二","廿三","廿四","廿五","廿六","廿七","廿八","廿九","三十"]
     static let lunarMonthNames = ["正月","二月","三月","四月","五月","六月",
         "七月","八月","九月","十月","十一月","臘月"]
-    static func cellLabel(_ d: Date) -> (text: String, color: Color) {
-        if let h = holidayName(d) { return (h, .red) }
+    static func cellLabel(_ d: Date, holidays: [String: String], makeup: Set<String>) -> (text: String, color: Color) {
+        if makeup.contains(key(d)) { return ("補班", .orange) }
+        if let h = holidays[key(d)] { return (h, .red) }
         let c = Calendar.current.dateComponents([.month, .day, .weekday], from: d)
         if c.month == 12 && c.day == 24 { return ("平安夜", .green) }
         if c.month == 2 && c.day == 4 { return ("農民節", .green) }
