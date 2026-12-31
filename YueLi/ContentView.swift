@@ -4,7 +4,7 @@ import WidgetKit
 // MARK: - App version
 // 月曆獨立 App（仿安卓桌面月曆 widget）：滿版月曆、農曆、節氣、台灣假日紅綠配色。
 // 版號沿革：v1.0 月曆獨立版（自記帳 App v1.8 月曆頁拆出）→ v1.1 小工具版（WidgetKit 桌面月曆）→ v1.2 修年份逗號/小工具底部裁切/假日名縮短 → v1.3 小工具加 systemExtraLargePortrait 直式特大尺寸（iOS 27）→ v1.6 特大尺寸版（桌面顯示名稱改為「月曆」）→ v1.7 互動版（widget 翻月按鈕 AppIntents、特大尺寸字體放大、假日改抓 ruyut/TaiwanCalendar 線上資料）→ v1.10 假日名換行版（假日來源可切換 ruyut / imsyuan，選擇存 App Group 供 widget 共用、快取依來源分開）→ v1.11 五週版（依月份動態顯示 5 或 6 週）
-let appVersion = "v1.11 五週版 2026-12-23"
+let appVersion = "v1.13 每日備註版 2026-12-31"
 
 // MARK: - 假日資料來源（主 App 與 widget 各複製一份，改版時兩邊同步）
 // 兩來源 JSON 格式相同：[{date:"20261225", week, isHoliday, description}]
@@ -58,6 +58,18 @@ extension Date {
     func addingMonths(_ n: Int) -> Date { Calendar.current.date(byAdding: .month, value: n, to: self) ?? self }
 }
 
+// MARK: - 每日備註（點某一天輸入那天要幹嘛；存 App Group 供 widget 顯示）
+enum DayNotes {
+    static let storageKey = "dayNotes"
+    static var defaults: UserDefaults { HolidaySource.sharedDefaults }
+    static func load() -> [String: String] {
+        defaults.dictionary(forKey: storageKey) as? [String: String] ?? [:]
+    }
+    static func save(_ notes: [String: String]) {
+        defaults.set(notes, forKey: storageKey)
+    }
+}
+
 struct ContentView: View {
     var body: some View {
         MonthCalendarView()
@@ -73,6 +85,9 @@ struct MonthCalendarView: View {
     @State private var lastFetchAt: Date? = nil
     @State private var fetchStatus = "尚未抓取"
     @State private var isFetching = false
+    @State private var dayNotes: [String: String] = DayNotes.load()
+    @State private var editingDate: Date? = nil
+    @State private var editingText = ""
     private var cal: Calendar { Calendar.current }
     private var shownMonth: Date { Date().monthStart.addingMonths(monthOffset) }
     private var title: String {
@@ -107,6 +122,74 @@ struct MonthCalendarView: View {
         }
         .background(Color(white: 0.92))
         .task { await loadRemoteHolidays() }
+        .onOpenURL { url in
+            // 桌面小工具點某一天：yueli://day/2027-1-5
+            guard url.scheme == "yueli", url.host == "day" else { return }
+            let parts = url.lastPathComponent.split(separator: "-").compactMap { Int($0) }
+            guard parts.count == 3,
+                  let date = cal.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])) else { return }
+            let now = cal.dateComponents([.year, .month], from: Date())
+            let target = cal.dateComponents([.year, .month], from: date)
+            monthOffset = ((target.year ?? 0) - (now.year ?? 0)) * 12 + ((target.month ?? 0) - (now.month ?? 0))
+            openEditor(date)
+        }
+        .sheet(isPresented: Binding(
+            get: { editingDate != nil },
+            set: { if !$0 { editingDate = nil } }
+        )) {
+            editorSheet
+        }
+    }
+    private func openEditor(_ date: Date) {
+        editingText = dayNotes[TaiwanCalendar.key(date)] ?? ""
+        editingDate = date
+    }
+    private var editorSheet: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if let date = editingDate {
+                let c = cal.dateComponents([.year, .month, .day, .weekday], from: date)
+                let wdNames = ["日", "一", "二", "三", "四", "五", "六"]
+                Text("\(c.year ?? 0)年\(c.month ?? 0)月\(c.day ?? 0)日（星期\(wdNames[max(0, min(6, (c.weekday ?? 1) - 1))])）")
+                    .font(.system(size: 20, weight: .semibold))
+                if let h = remoteHolidays[TaiwanCalendar.key(date)] {
+                    Text(h).font(.system(size: 14)).foregroundStyle(.red)
+                }
+            }
+            Text("這天要幹嘛").font(.system(size: 14)).foregroundStyle(.gray)
+            TextEditor(text: $editingText)
+                .font(.system(size: 17))
+                .frame(minHeight: 110)
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(white: 0.85)))
+            HStack(spacing: 12) {
+                Button("刪除備註", role: .destructive) {
+                    if let date = editingDate {
+                        dayNotes.removeValue(forKey: TaiwanCalendar.key(date))
+                        DayNotes.save(dayNotes)
+                        WidgetCenter.shared.reloadAllTimelines()
+                    }
+                    editingDate = nil
+                }
+                Spacer()
+                Button("取消") { editingDate = nil }
+                Button("儲存") {
+                    if let date = editingDate {
+                        let text = editingText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if text.isEmpty {
+                            dayNotes.removeValue(forKey: TaiwanCalendar.key(date))
+                        } else {
+                            dayNotes[TaiwanCalendar.key(date)] = text
+                        }
+                        DayNotes.save(dayNotes)
+                        WidgetCenter.shared.reloadAllTimelines()
+                    }
+                    editingDate = nil
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            Spacer()
+        }
+        .padding(20)
+        .presentationDetents([.medium])
     }
     // MARK: - 假日來源設定區（月曆下方）
     private var sourceBinding: Binding<HolidaySource> {
@@ -321,6 +404,12 @@ struct MonthCalendarView: View {
                 .font(.system(size: 12))
                 .foregroundStyle(!inMonth ? Color.gray.opacity(0.4) : label.color)
                 .lineLimit(2).minimumScaleFactor(0.7)
+            if let note = dayNotes[TaiwanCalendar.key(date)], !note.isEmpty {
+                Text(note)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.blue)
+                    .lineLimit(2).minimumScaleFactor(0.7)
+            }
             Spacer(minLength: 0)
             Text("\(cal.component(.day, from: date))")
                 .font(.system(size: 15)).foregroundStyle(numColor)
@@ -329,6 +418,8 @@ struct MonthCalendarView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(bg)
         .overlay(Rectangle().stroke(Color(white: 0.92), lineWidth: 0.5))
+        .contentShape(Rectangle())
+        .onTapGesture { openEditor(date) }
     }
 }
 
@@ -380,3 +471,4 @@ enum TaiwanCalendar {
         return (name, color)
     }
 }
+

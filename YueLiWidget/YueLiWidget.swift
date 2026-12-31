@@ -163,6 +163,12 @@ struct YueLiEntry: TimelineEntry {
     let monthOffset: Int
     let holidays: [String: String]
     let makeup: Set<String>
+    let notes: [String: String]
+}
+enum DayNotes {
+    static func load() -> [String: String] {
+        YueLiShared.defaults.dictionary(forKey: "dayNotes") as? [String: String] ?? [:]
+    }
 }
 
 struct YueLiProvider: TimelineProvider {
@@ -173,7 +179,7 @@ struct YueLiProvider: TimelineProvider {
         return [y - 1, y, y + 1]
     }
     private func makeEntry(holidays: [String: String], makeup: Set<String>) -> YueLiEntry {
-        YueLiEntry(date: Date(), monthOffset: YueLiShared.monthOffset, holidays: holidays, makeup: makeup)
+        YueLiEntry(date: Date(), monthOffset: YueLiShared.monthOffset, holidays: holidays, makeup: makeup, notes: DayNotes.load())
     }
     func placeholder(in context: Context) -> YueLiEntry {
         let r = HolidayFetcher.cachedHolidays(years: yearsNeeded(offset: YueLiShared.monthOffset), source: HolidaySource.current)
@@ -192,7 +198,7 @@ struct YueLiProvider: TimelineProvider {
             let now = Date()
             let cal = Calendar.current
             let nextMidnight = cal.startOfDay(for: cal.date(byAdding: .day, value: 1, to: now) ?? now)
-            let entry = YueLiEntry(date: now, monthOffset: offset, holidays: r.holidays, makeup: r.makeup)
+            let entry = YueLiEntry(date: now, monthOffset: offset, holidays: r.holidays, makeup: r.makeup, notes: DayNotes.load())
             completion(Timeline(entries: [entry], policy: .after(nextMidnight)))
         }
     }
@@ -297,11 +303,18 @@ struct YueLiWidgetView: View {
             : isMakeup ? .black
             : (holiday != nil || wd == 1) ? .red : wd == 7 ? .green : .black
         let label = TaiwanCalendar.cellLabel(date, holidays: entry.holidays, makeup: entry.makeup)
-        return VStack(alignment: .leading, spacing: 1) {
+        return Link(destination: URL(string: "yueli://day/\(key)")!) {
+        VStack(alignment: .leading, spacing: 1) {
             Text(label.text)
                 .font(.system(size: labelSize))
                 .foregroundStyle(!inMonth ? Color.gray.opacity(0.4) : label.color)
                 .lineLimit(2).minimumScaleFactor(0.75)
+            if let note = entry.notes[key], !note.isEmpty {
+                Text(note)
+                    .font(.system(size: labelSize, weight: .semibold))
+                    .foregroundStyle(Color.blue)
+                    .lineLimit(2).minimumScaleFactor(0.75)
+            }
             Spacer(minLength: 0)
             Text("\(cal.component(.day, from: date))")
                 .font(.system(size: dateSize)).foregroundStyle(numColor)
@@ -311,6 +324,7 @@ struct YueLiWidgetView: View {
         .clipped()
         .background(bg)
         .overlay(Rectangle().stroke(Color(white: 0.92), lineWidth: 0.5))
+        }
     }
 }
 
@@ -391,3 +405,4 @@ enum TaiwanCalendar {
         return (name, color)
     }
 }
+
