@@ -4,7 +4,7 @@ import WidgetKit
 // MARK: - App version
 // 月曆獨立 App（仿安卓桌面月曆 widget）：滿版月曆、農曆、節氣、台灣假日紅綠配色。
 // 版號沿革：v1.0 月曆獨立版（自記帳 App v1.8 月曆頁拆出）→ v1.1 小工具版（WidgetKit 桌面月曆）→ v1.2 修年份逗號/小工具底部裁切/假日名縮短 → v1.3 小工具加 systemExtraLargePortrait 直式特大尺寸（iOS 27）→ v1.6 特大尺寸版（桌面顯示名稱改為「月曆」）→ v1.7 互動版（widget 翻月按鈕 AppIntents、特大尺寸字體放大、假日改抓 ruyut/TaiwanCalendar 線上資料）→ v1.10 假日名換行版（假日來源可切換 ruyut / imsyuan，選擇存 App Group 供 widget 共用、快取依來源分開）→ v1.11 五週版（依月份動態顯示 5 或 6 週）
-let appVersion = "v1.17 診斷版 2026-12-31"
+let appVersion = "v1.18 備註顯示版 2026-12-31"
 
 // MARK: - 假日資料來源（主 App 與 widget 各複製一份，改版時兩邊同步）
 // 兩來源 JSON 格式相同：[{date:"20261225", week, isHoliday, description}]
@@ -179,7 +179,7 @@ struct MonthCalendarView: View {
             if let date = editingDate {
                 let c = cal.dateComponents([.year, .month, .day, .weekday], from: date)
                 let wdNames = ["日", "一", "二", "三", "四", "五", "六"]
-                Text("\(c.year ?? 0)年\(c.month ?? 0)月\(c.day ?? 0)日（星期\(wdNames[max(0, min(6, (c.weekday ?? 1) - 1))])）")
+                Text(verbatim: "\(c.year ?? 0)年\(c.month ?? 0)月\(c.day ?? 0)日（星期\(wdNames[max(0, min(6, (c.weekday ?? 1) - 1))])）")
                     .font(.system(size: 20, weight: .semibold))
                 if let h = remoteHolidays[TaiwanCalendar.key(date)] {
                     Text(h).font(.system(size: 14)).foregroundStyle(.red)
@@ -435,12 +435,12 @@ struct MonthCalendarView: View {
             Text(label.text)
                 .font(.system(size: 12))
                 .foregroundStyle(!inMonth ? Color.gray.opacity(0.4) : label.color)
-                .lineLimit(2).minimumScaleFactor(0.7)
+                .lineLimit(3)
             if let note = dayNotes[TaiwanCalendar.key(date)], !note.isEmpty {
                 Text(note)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Color.blue)
-                    .lineLimit(2).minimumScaleFactor(0.7)
+                    .lineLimit(3)
             }
             Spacer(minLength: 0)
             Text("\(cal.component(.day, from: date))")

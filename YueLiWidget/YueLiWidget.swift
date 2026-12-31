@@ -326,7 +326,7 @@ struct YueLiWidgetView: View {
                 Text(note)
                     .font(.system(size: labelSize, weight: .semibold))
                     .foregroundStyle(Color.blue)
-                    .lineLimit(2).minimumScaleFactor(0.75)
+                    .lineLimit(3)
             }
             Spacer(minLength: 0)
             Text("\(cal.component(.day, from: date))")
