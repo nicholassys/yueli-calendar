@@ -5,7 +5,22 @@ import AppIntents
 // MARK: - 共用儲存（App Group；AltStore 免費簽名若未核發 App Group，退回 widget 自己的 defaults，翻月仍可運作）
 enum YueLiShared {
     static let suiteName = "group.com.linlin.yueli"
-    static var defaults: UserDefaults { UserDefaults(suiteName: suiteName) ?? .standard }
+    static var defaults: UserDefaults { UserDefaults(suiteName: resolvedGroupID) ?? .standard }
+    // AltStore 重簽會把 App Group 改名為 group.xxx.<teamID>，寫死原名開不到共用儲存
+    static var resolvedGroupID: String {
+        let configured = suiteName
+        var candidates = [configured]
+        if let alt = Bundle.main.object(forInfoDictionaryKey: "ALTAppGroups") as? [String] {
+            candidates += alt.filter { $0.hasPrefix(configured) }
+        }
+        if let bundleID = Bundle.main.bundleIdentifier,
+           let team = bundleID.split(separator: ".").last {
+            candidates.append("\(configured).\(team)")
+        }
+        return candidates.first {
+            FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) != nil
+        } ?? configured
+    }
     static var monthOffset: Int {
         get { defaults.integer(forKey: "monthOffset") }
         set { defaults.set(newValue, forKey: "monthOffset") }
@@ -46,9 +61,7 @@ enum HolidaySource: String, CaseIterable, Identifiable {
 
     // 選擇存 App Group defaults（主 App 寫、widget 讀）；App Group 未核發時退回 standard
     static let selectionKey = "holidaySource"
-    static var sharedDefaults: UserDefaults {
-        UserDefaults(suiteName: "group.com.linlin.yueli") ?? .standard
-    }
+    static var sharedDefaults: UserDefaults { YueLiShared.defaults }
     static var current: HolidaySource {
         get {
             guard let raw = sharedDefaults.string(forKey: selectionKey),

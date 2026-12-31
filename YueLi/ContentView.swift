@@ -4,7 +4,7 @@ import WidgetKit
 // MARK: - App version
 // 月曆獨立 App（仿安卓桌面月曆 widget）：滿版月曆、農曆、節氣、台灣假日紅綠配色。
 // 版號沿革：v1.0 月曆獨立版（自記帳 App v1.8 月曆頁拆出）→ v1.1 小工具版（WidgetKit 桌面月曆）→ v1.2 修年份逗號/小工具底部裁切/假日名縮短 → v1.3 小工具加 systemExtraLargePortrait 直式特大尺寸（iOS 27）→ v1.6 特大尺寸版（桌面顯示名稱改為「月曆」）→ v1.7 互動版（widget 翻月按鈕 AppIntents、特大尺寸字體放大、假日改抓 ruyut/TaiwanCalendar 線上資料）→ v1.10 假日名換行版（假日來源可切換 ruyut / imsyuan，選擇存 App Group 供 widget 共用、快取依來源分開）→ v1.11 五週版（依月份動態顯示 5 或 6 週）
-let appVersion = "v1.13 每日備註版 2026-12-31"
+let appVersion = "v1.14 備註同步版 2026-12-31"
 
 // MARK: - 假日資料來源（主 App 與 widget 各複製一份，改版時兩邊同步）
 // 兩來源 JSON 格式相同：[{date:"20261225", week, isHoliday, description}]
@@ -41,8 +41,24 @@ enum HolidaySource: String, CaseIterable, Identifiable {
     // 選擇存 App Group defaults（主 App 寫、widget 讀）；App Group 未核發時退回 standard
     static let selectionKey = "holidaySource"
     static var sharedDefaults: UserDefaults {
-        UserDefaults(suiteName: "group.com.linlin.yueli") ?? .standard
+        UserDefaults(suiteName: resolvedGroupID) ?? .standard
     }
+    // AltStore 重簽會把 App Group 改名為 group.xxx.<teamID>，寫死原名開不到共用儲存
+    static var resolvedGroupID: String {
+        let configured = "group.com.linlin.yueli"
+        var candidates = [configured]
+        if let alt = Bundle.main.object(forInfoDictionaryKey: "ALTAppGroups") as? [String] {
+            candidates += alt.filter { $0.hasPrefix(configured) }
+        }
+        if let bundleID = Bundle.main.bundleIdentifier,
+           let team = bundleID.split(separator: ".").last {
+            candidates.append("\(configured).\(team)")
+        }
+        return candidates.first {
+            FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) != nil
+        } ?? configured
+    }
+
     static var current: HolidaySource {
         get {
             guard let raw = sharedDefaults.string(forKey: selectionKey),
@@ -63,7 +79,16 @@ enum DayNotes {
     static let storageKey = "dayNotes"
     static var defaults: UserDefaults { HolidaySource.sharedDefaults }
     static func load() -> [String: String] {
-        defaults.dictionary(forKey: storageKey) as? [String: String] ?? [:]
+        var merged: [String: String] = [:]
+        for suite in ["group.com.linlin.yueli", HolidaySource.resolvedGroupID] {
+            if let dict = UserDefaults(suiteName: suite)?.dictionary(forKey: storageKey) as? [String: String] {
+                merged.merge(dict) { _, new in new }
+            }
+        }
+        if let dict = UserDefaults.standard.dictionary(forKey: storageKey) as? [String: String] {
+            merged.merge(dict) { old, _ in old }
+        }
+        return merged
     }
     static func save(_ notes: [String: String]) {
         defaults.set(notes, forKey: storageKey)
@@ -406,7 +431,7 @@ struct MonthCalendarView: View {
                 .lineLimit(2).minimumScaleFactor(0.7)
             if let note = dayNotes[TaiwanCalendar.key(date)], !note.isEmpty {
                 Text(note)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Color.blue)
                     .lineLimit(2).minimumScaleFactor(0.7)
             }
