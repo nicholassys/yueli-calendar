@@ -324,7 +324,7 @@ struct YueLiWidgetView: View {
                 .lineLimit(2).minimumScaleFactor(0.75)
             if let note = entry.notes[key], !note.isEmpty {
                 Text(note)
-                    .font(.system(size: labelSize, weight: .semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Color.blue)
                     .lineLimit(3)
             }
