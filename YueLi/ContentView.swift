@@ -4,7 +4,7 @@ import WidgetKit
 // MARK: - App version
 // 月曆獨立 App（仿安卓桌面月曆 widget）：滿版月曆、農曆、節氣、台灣假日紅綠配色。
 // 版號沿革：v1.0 月曆獨立版（自記帳 App v1.8 月曆頁拆出）→ v1.1 小工具版（WidgetKit 桌面月曆）→ v1.2 修年份逗號/小工具底部裁切/假日名縮短 → v1.3 小工具加 systemExtraLargePortrait 直式特大尺寸（iOS 27）→ v1.6 特大尺寸版（桌面顯示名稱改為「月曆」）→ v1.7 互動版（widget 翻月按鈕 AppIntents、特大尺寸字體放大、假日改抓 ruyut/TaiwanCalendar 線上資料）→ v1.10 假日名換行版（假日來源可切換 ruyut / imsyuan，選擇存 App Group 供 widget 共用、快取依來源分開）→ v1.11 五週版（依月份動態顯示 5 或 6 週）
-let appVersion = "v1.15 備註同步版 2026-12-31"
+let appVersion = "v1.16 備註同步版 2026-12-31"
 
 // MARK: - 假日資料來源（主 App 與 widget 各複製一份，改版時兩邊同步）
 // 兩來源 JSON 格式相同：[{date:"20261225", week, isHoliday, description}]
