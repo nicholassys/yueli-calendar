@@ -17,6 +17,13 @@ jobs:
       - name: Build (unsigned)
         run: |
           xcodebuild -project YueLi.xcodeproj -scheme YueLi -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+      - name: Ad-hoc sign with entitlements
+        run: |
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
+          for APPEX in "$APP"/PlugIns/*.appex; do
+            [ -d "$APPEX" ] && codesign --force --sign - --entitlements YueLiWidget/YueLiWidget.entitlements "$APPEX"
+          done
+          codesign --force --sign - --entitlements YueLi/YueLi.entitlements "$APP"
       - name: Package IPA
         run: |
           APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
